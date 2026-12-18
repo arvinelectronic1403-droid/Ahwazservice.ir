@@ -10,7 +10,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "arvin-electronic-db"
-database_id = 
+database_id =
 "5af34818-68d2-4fab-ba0b-3058515c9fc0"
 
 
