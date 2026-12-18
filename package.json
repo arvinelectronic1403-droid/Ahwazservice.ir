@@ -1,0 +1,14 @@
+{
+  "name": "arvin-electronic-cloudflare",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Persian RTL business website for Arvin Electronic on Cloudflare Workers",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute arvin-electronic-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  }
+}
