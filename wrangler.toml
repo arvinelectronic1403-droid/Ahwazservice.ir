@@ -1,4 +1,4 @@
-name = "arvin-electronic"
+name = "arvinelectronic"
 main = "src/worker.js"
 compatibility_date = "2026-12-18"
 
@@ -11,12 +11,6 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "arvin-electronic-db"
 database_id = "5af34818-68d2-4fab-ba0b-3058515c9fc0"
-
-
-
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "arvin-electronic-media"
 
 [vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
