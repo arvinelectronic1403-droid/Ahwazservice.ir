@@ -1,26 +1,601 @@
-const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
-const enc=new TextEncoder();
-const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-const random=n=>{const b=new Uint8Array(n);crypto.getRandomValues(b);return b};
-async function digest(s){return hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));}
-async function passwordHash(password,salt){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:210000,hash:'SHA-256'},key,256));}
-function cookie(req,name){return (req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||'';}
-async function admin(req,env){const token=cookie(req,'arvin_session');if(!token)return false;const h=await digest(token);const row=await env.DB.prepare('SELECT expires_at FROM sessions WHERE token_hash=?').bind(h).first();return !!row&&row.expires_at>Date.now();}
-async function body(req){try{return await req.json()}catch{return {}}}
-async function api(req,env,url){const p=url.pathname,m=req.method;
- if(p==='/api/public'&&m==='GET'){const [settings,services,gallery]=await Promise.all([env.DB.prepare('SELECT key,value FROM settings').all(),env.DB.prepare('SELECT id,title,description,image FROM services ORDER BY sort_order,id').all(),env.DB.prepare('SELECT id,image,caption FROM gallery ORDER BY id DESC').all()]);return json({settings:Object.fromEntries(settings.results.map(x=>[x.key,x.value])),services:services.results,gallery:gallery.results});}
- if(p==='/api/setup'&&m==='POST'){if(await env.DB.prepare('SELECT id FROM admins LIMIT 1').first())return json({error:'مدیر قبلاً ساخته شده است.'},409);const b=await body(req);if(!env.SETUP_SECRET||b.secret!==env.SETUP_SECRET)return json({error:'کد راه‌اندازی نادرست است.'},403);if(!/^[a-zA-Z0-9_]{3,30}$/.test(b.username||'')||(b.password||'').length<12)return json({error:'نام کاربری نامعتبر یا رمز کمتر از ۱۲ نویسه است.'},400);const salt=hex(random(16)),hash=await passwordHash(b.password,salt);await env.DB.prepare('INSERT INTO admins(username,password_hash,salt) VALUES(?,?,?)').bind(b.username,hash,salt).run();return json({ok:true});}
- if(p==='/api/login'&&m==='POST'){const b=await body(req),a=await env.DB.prepare('SELECT * FROM admins WHERE username=?').bind(b.username||'').first();if(!a||await passwordHash(b.password||'',a.salt)!==a.password_hash)return json({error:'نام کاربری یا رمز عبور اشتباه است.'},401);const token=hex(random(32)),expires=Date.now()+8*60*60*1000;await env.DB.prepare('INSERT INTO sessions(token_hash,expires_at) VALUES(?,?)').bind(await digest(token),expires).run();return new Response(JSON.stringify({ok:true}),{headers:{'content-type':'application/json','set-cookie':`arvin_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`}});}
- if(p==='/api/logout'&&m==='POST'){const t=cookie(req,'arvin_session');if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response(JSON.stringify({ok:true}),{headers:{'content-type':'application/json','set-cookie':'arvin_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'}});}
- if(!await admin(req,env))return json({error:'ابتدا وارد پنل مدیریت شوید.'},401);
- if(p==='/api/admin'&&m==='GET')return api(new Request(new URL('/api/public',url)),env,new URL('/api/public',url));
- if(p==='/api/settings'&&m==='POST'){const b=await body(req);for(const k of ['phone','address','description','logo'])if(typeof b[k]==='string')await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k,b[k].slice(0,2000)).run();return json({ok:true});}
- if(p==='/api/services'&&m==='POST'){const b=await body(req);if(!b.title?.trim())return json({error:'عنوان الزامی است.'},400);if(b.id)await env.DB.prepare('UPDATE services SET title=?,description=?,image=? WHERE id=?').bind(b.title.slice(0,120),String(b.description||'').slice(0,1000),String(b.image||'').slice(0,500),b.id).run();else await env.DB.prepare('INSERT INTO services(title,description,image) VALUES(?,?,?)').bind(b.title.slice(0,120),String(b.description||'').slice(0,1000),String(b.image||'').slice(0,500)).run();return json({ok:true});}
- if(p.startsWith('/api/services/')&&m==='DELETE'){await env.DB.prepare('DELETE FROM services WHERE id=?').bind(Number(p.split('/').pop())).run();return json({ok:true});}
- if(p==='/api/gallery'&&m==='POST'){const b=await body(req);if(!b.image)return json({error:'تصویر الزامی است.'},400);await env.DB.prepare('INSERT INTO gallery(image,caption) VALUES(?,?)').bind(String(b.image).slice(0,500),String(b.caption||'').slice(0,200)).run();return json({ok:true});}
- if(p.startsWith('/api/gallery/')&&m==='DELETE'){await env.DB.prepare('DELETE FROM gallery WHERE id=?').bind(Number(p.split('/').pop())).run();return json({ok:true});}
- if(p==='/api/upload'&&m==='POST'){const f=await req.formData(),file=f.get('file');if(!(file instanceof File)||!file.type.startsWith('image/')||file.size>5*1024*1024)return json({error:'فقط تصویر تا حجم ۵ مگابایت مجاز است.'},400);const ext=({ 'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'})[file.type];if(!ext)return json({error:'فرمت تصویر پشتیبانی نمی‌شود.'},400);const key=`${Date.now()}-${hex(random(8))}.${ext}`;await env.MEDIA.put(key,file.stream(),{httpMetadata:{contentType:file.type}});return json({key,url:`/media/${key}`});}
- if(p.startsWith('/api/password')&&m==='POST'){const b=await body(req);if((b.password||'').length<12)return json({error:'رمز جدید باید حداقل ۱۲ نویسه باشد.'},400);const a=await env.DB.prepare('SELECT * FROM admins LIMIT 1').first();const salt=hex(random(16)),hash=await passwordHash(b.password,salt);await env.DB.prepare('UPDATE admins SET password_hash=?,salt=? WHERE id=?').bind(hash,salt,a.id).run();await env.DB.prepare('DELETE FROM sessions').run();return new Response(JSON.stringify({ok:true}),{headers:{'content-type':'application/json','set-cookie':'arvin_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0'}});}
- return json({error:'مسیر پیدا نشد.'},404);
+const json = (data, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extraHeaders,
+    },
+  });
+
+const enc = new TextEncoder();
+const hex = (buffer) =>
+  [...new Uint8Array(buffer)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const random = (length) => {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytes;
+};
+const now = () => new Date().toISOString();
+
+async function digest(value) {
+  return hex(await crypto.subtle.digest("SHA-256", enc.encode(value)));
 }
-export default {async fetch(req,env){const u=new URL(req.url);try{if(u.pathname.startsWith('/api/'))return await api(req,env,u);if(u.pathname.startsWith('/media/')){const obj=await env.MEDIA.get(decodeURIComponent(u.pathname.slice(7)));if(!obj)return new Response('Not found',{status:404});return new Response(obj.body,{headers:{'content-type':obj.httpMetadata?.contentType||'application/octet-stream','cache-control':'public, max-age=31536000'}});}return env.ASSETS.fetch(req);}catch(e){return json({error:'خطای داخلی سرور. تنظیمات پایگاه داده و فضای فایل را بررسی کنید.'},500);}}};
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  return hex(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt: enc.encode(salt), iterations: 210000, hash: "SHA-256" },
+      key,
+      256
+    )
+  );
+}
+
+function getCookie(request, name) {
+  return (request.headers.get("Cookie") || "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(name + "="))
+    ?.slice(name.length + 1) || "";
+}
+
+function sessionCookie(token, maxAge = 28800) {
+  return `arvin_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+}
+
+async function isAdmin(request, env) {
+  const token = getCookie(request, "arvin_session");
+  if (!token) return false;
+  const tokenHash = await digest(token);
+  const session = await env.DB.prepare(
+    "SELECT expires_at FROM admin_sessions WHERE token_hash = ?"
+  ).bind(tokenHash).first();
+  return !!session && Number(session.expires_at) > Date.now();
+}
+
+async function readBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return {};
+  }
+}
+
+function text(value, max = 2000) {
+  return String(value ?? "").trim().slice(0, max);
+}
+
+function integer(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : fallback;
+}
+
+function safeJson(value, fallback = {}) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return value && typeof value === "object" ? value : fallback;
+}
+
+async function publicData(env) {
+  const [settings, services, gallery, categories, products] = await Promise.all([
+    env.DB.prepare("SELECT setting_key, setting_value FROM settings").all(),
+    env.DB.prepare(
+      "SELECT id, title, description, image_url, image_url AS image, sort_order FROM services WHERE is_active = 1 ORDER BY sort_order, id"
+    ).all(),
+    env.DB.prepare(
+      "SELECT id, image, caption FROM gallery ORDER BY id DESC"
+    ).all(),
+    env.DB.prepare(
+      "SELECT id, title, slug, description, image_url, sort_order FROM categories WHERE is_active = 1 ORDER BY sort_order, id"
+    ).all(),
+    env.DB.prepare(
+      `SELECT id, title, description, image_url, category_id, slug, sku,
+              specifications_json, price_toman, compare_at_price_toman,
+              stock_quantity, is_featured
+       FROM products WHERE is_active = 1 ORDER BY is_featured DESC, id DESC`
+    ).all(),
+  ]);
+
+  return {
+    settings: Object.fromEntries(
+      (settings.results || []).map((row) => [row.setting_key, row.setting_value])
+    ),
+    services: services.results || [],
+    gallery: gallery.results || [],
+    categories: categories.results || [],
+    products: (products.results || []).map((product) => ({
+      ...product,
+      specifications: safeJson(product.specifications_json),
+    })),
+  };
+}
+
+async function adminData(env) {
+  const [base, customers, orders] = await Promise.all([
+    publicData(env),
+    env.DB.prepare(
+      "SELECT id, full_name, phone, email, created_at FROM customers ORDER BY id DESC LIMIT 500"
+    ).all(),
+    env.DB.prepare(
+      `SELECT id, order_number, customer_name, customer_phone, total_toman,
+              status, payment_status, created_at
+       FROM orders ORDER BY id DESC LIMIT 500`
+    ).all(),
+  ]);
+  return {
+    ...base,
+    customers: customers.results || [],
+    orders: orders.results || [],
+  };
+}
+
+async function api(request, env, url) {
+  const path = url.pathname;
+  const method = request.method;
+
+  // Public endpoints
+  if (path === "/api/public" && method === "GET") {
+    return json(await publicData(env));
+  }
+
+  if (path.startsWith("/api/products/") && method === "GET") {
+    const slug = decodeURIComponent(path.slice("/api/products/".length));
+    const product = await env.DB.prepare(
+      `SELECT p.*, c.title AS category_title
+       FROM products p LEFT JOIN categories c ON c.id = p.category_id
+       WHERE p.slug = ? AND p.is_active = 1`
+    ).bind(slug).first();
+    if (!product) return json({ error: "محصول پیدا نشد." }, 404);
+
+    const images = await env.DB.prepare(
+      "SELECT id, image_url, alt_text, sort_order FROM product_images WHERE product_id = ? ORDER BY sort_order, id"
+    ).bind(product.id).all();
+
+    return json({
+      ...product,
+      specifications: safeJson(product.specifications_json),
+      images: images.results || [],
+    });
+  }
+
+  if (path === "/api/setup" && method === "POST") {
+    const existing = await env.DB.prepare("SELECT id FROM admins LIMIT 1").first();
+    if (existing) return json({ error: "مدیر قبلاً ساخته شده است." }, 409);
+
+    const body = await readBody(request);
+    if (!env.SETUP_SECRET || body.secret !== env.SETUP_SECRET) {
+      return json({ error: "کد راه‌اندازی نادرست است." }, 403);
+    }
+    const username = text(body.username, 30);
+    const password = String(body.password || "");
+    if (!/^[a-zA-Z0-9_]{3,30}$/.test(username) || password.length < 12) {
+      return json({ error: "نام کاربری نامعتبر یا رمز کمتر از ۱۲ نویسه است." }, 400);
+    }
+
+    const salt = hex(random(16));
+    const hash = await passwordHash(password, salt);
+    await env.DB.prepare(
+      "INSERT INTO admins(username, password_hash, salt) VALUES(?, ?, ?)"
+    ).bind(username, hash, salt).run();
+    return json({ ok: true });
+  }
+
+  if (path === "/api/login" && method === "POST") {
+    const body = await readBody(request);
+    const username = text(body.username, 30);
+    const password = String(body.password || "");
+    const admin = await env.DB.prepare(
+      "SELECT id, password_hash, salt FROM admins WHERE username = ?"
+    ).bind(username).first();
+
+    if (!admin || !(await passwordHash(password, admin.salt) === admin.password_hash)) {
+      return json({ error: "نام کاربری یا رمز عبور اشتباه است." }, 401);
+    }
+
+    const token = hex(random(32));
+    const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
+    await env.DB.prepare(
+      "INSERT INTO admin_sessions(token_hash, expires_at) VALUES(?, ?)"
+    ).bind(await digest(token), expiresAt).run();
+
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token) });
+  }
+
+  if (path === "/api/logout" && method === "POST") {
+    const token = getCookie(request, "arvin_session");
+    if (token) {
+      await env.DB.prepare(
+        "DELETE FROM admin_sessions WHERE token_hash = ?"
+      ).bind(await digest(token)).run();
+    }
+    return json({ ok: true }, 200, {
+      "set-cookie": sessionCookie("", 0),
+    });
+  }
+
+  // All remaining API routes require an active administrator session.
+  if (!(await isAdmin(request, env))) {
+    return json({ error: "ابتدا وارد پنل مدیریت شوید." }, 401);
+  }
+
+  if (path === "/api/admin" && method === "GET") {
+    return json(await adminData(env));
+  }
+
+  if (path === "/api/settings" && method === "POST") {
+    const body = await readBody(request);
+    const allowed = ["phone", "address", "description", "logo", "site_title", "working_hours"];
+    for (const key of allowed) {
+      if (typeof body[key] === "string") {
+        await env.DB.prepare(
+          `INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`
+        ).bind(key, text(body[key], 2000)).run();
+      }
+    }
+    return json({ ok: true });
+  }
+
+  // Services
+  if (path === "/api/services" && method === "POST") {
+    const body = await readBody(request);
+    const title = text(body.title, 120);
+    if (!title) return json({ error: "عنوان خدمت الزامی است." }, 400);
+
+    const values = [
+      title,
+      text(body.description, 2000),
+      text(body.image_url ?? body.image, 500),
+      integer(body.sort_order),
+      body.is_active === false || body.is_active === 0 ? 0 : 1,
+    ];
+
+    if (integer(body.id) > 0) {
+      await env.DB.prepare(
+        "UPDATE services SET title=?, description=?, image_url=?, sort_order=?, is_active=? WHERE id=?"
+      ).bind(...values, integer(body.id)).run();
+    } else {
+      await env.DB.prepare(
+        "INSERT INTO services(title, description, image_url, sort_order, is_active) VALUES(?, ?, ?, ?, ?)"
+      ).bind(...values).run();
+    }
+    return json({ ok: true });
+  }
+
+  if (path.startsWith("/api/services/") && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM services WHERE id = ?")
+      .bind(integer(path.split("/").pop(), -1)).run();
+    return json({ ok: true });
+  }
+
+  // Gallery
+  if (path === "/api/gallery" && method === "POST") {
+    const body = await readBody(request);
+    const image = text(body.image, 500);
+    if (!image) return json({ error: "آدرس تصویر الزامی است." }, 400);
+    await env.DB.prepare(
+      "INSERT INTO gallery(image, caption) VALUES(?, ?)"
+    ).bind(image, text(body.caption, 200)).run();
+    return json({ ok: true });
+  }
+
+  if (path.startsWith("/api/gallery/") && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM gallery WHERE id = ?")
+      .bind(integer(path.split("/").pop(), -1)).run();
+    return json({ ok: true });
+  }
+
+  // Categories
+  if (path === "/api/categories" && method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM categories ORDER BY sort_order, id"
+    ).all();
+    return json({ categories: rows.results || [] });
+  }
+
+  if (path === "/api/categories" && method === "POST") {
+    const body = await readBody(request);
+    const title = text(body.title, 120);
+    const slug = text(body.slug, 140).toLowerCase();
+    if (!title || !/^[a-z0-9-]{2,140}$/.test(slug)) {
+      return json({ error: "عنوان و شناسه انگلیسی معتبر دسته‌بندی الزامی است." }, 400);
+    }
+
+    const values = [
+      title,
+      slug,
+      text(body.description, 1000),
+      text(body.image_url, 500),
+      integer(body.sort_order),
+      body.is_active === false || body.is_active === 0 ? 0 : 1,
+    ];
+
+    try {
+      if (integer(body.id) > 0) {
+        await env.DB.prepare(
+          `UPDATE categories SET title=?, slug=?, description=?, image_url=?,
+           sort_order=?, is_active=? WHERE id=?`
+        ).bind(...values, integer(body.id)).run();
+      } else {
+        await env.DB.prepare(
+          `INSERT INTO categories(title, slug, description, image_url, sort_order, is_active, created_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?)`
+        ).bind(...values, now()).run();
+      }
+    } catch {
+      return json({ error: "این شناسه دسته‌بندی قبلاً استفاده شده است." }, 409);
+    }
+    return json({ ok: true });
+  }
+
+  if (path.startsWith("/api/categories/") && method === "DELETE") {
+    const id = integer(path.split("/").pop(), -1);
+    const used = await env.DB.prepare(
+      "SELECT id FROM products WHERE category_id = ? LIMIT 1"
+    ).bind(id).first();
+    if (used) return json({ error: "ابتدا محصولات این دسته‌بندی را به دسته دیگری منتقل کنید." }, 409);
+    await env.DB.prepare("DELETE FROM categories WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  // Products
+  if (path === "/api/products" && method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT p.*, c.title AS category_title
+       FROM products p LEFT JOIN categories c ON c.id = p.category_id
+       ORDER BY p.id DESC`
+    ).all();
+    return json({
+      products: (rows.results || []).map((row) => ({
+        ...row,
+        specifications: safeJson(row.specifications_json),
+      })),
+    });
+  }
+
+  if (path === "/api/products" && method === "POST") {
+    const body = await readBody(request);
+    const title = text(body.title, 180);
+    const slug = text(body.slug, 160).toLowerCase();
+    if (!title || !/^[a-z0-9-]{2,160}$/.test(slug)) {
+      return json({ error: "عنوان و شناسه انگلیسی معتبر محصول الزامی است." }, 400);
+    }
+
+    const price = integer(body.price_toman, -1);
+    const stock = integer(body.stock_quantity, -1);
+    const categoryId = body.category_id ? integer(body.category_id, -1) : null;
+    if (price < 0 || stock < 0 || (categoryId !== null && categoryId < 1)) {
+      return json({ error: "قیمت، موجودی یا دسته‌بندی معتبر نیست." }, 400);
+    }
+
+    const specifications = JSON.stringify(safeJson(body.specifications, {}));
+    const values = [
+      title,
+      text(body.description, 5000),
+      text(body.price ?? String(price), 80),
+      text(body.image_url, 500),
+      body.is_active === false || body.is_active === 0 ? 0 : 1,
+      categoryId,
+      slug,
+      text(body.sku, 80),
+      specifications,
+      price,
+      Math.max(0, integer(body.compare_at_price_toman)),
+      stock,
+      body.is_featured ? 1 : 0,
+      now(),
+    ];
+
+    try {
+      let productId = integer(body.id);
+      if (productId > 0) {
+        await env.DB.prepare(
+          `UPDATE products SET title=?, description=?, price=?, image_url=?, is_active=?,
+           category_id=?, slug=?, sku=?, specifications_json=?, price_toman=?,
+           compare_at_price_toman=?, stock_quantity=?, is_featured=?, updated_at=?
+           WHERE id=?`
+        ).bind(...values, productId).run();
+      } else {
+        const result = await env.DB.prepare(
+          `INSERT INTO products(title, description, price, image_url, is_active,
+           category_id, slug, sku, specifications_json, price_toman,
+           compare_at_price_toman, stock_quantity, is_featured, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(...values.slice(0, 13), now(), now()).run();
+        productId = result.meta?.last_row_id;
+      }
+
+      if (Array.isArray(body.images) && productId) {
+        await env.DB.prepare("DELETE FROM product_images WHERE product_id = ?")
+          .bind(productId).run();
+        for (let index = 0; index < Math.min(body.images.length, 12); index++) {
+          const image = body.images[index];
+          const imageUrl = text(typeof image === "string" ? image : image.image_url, 500);
+          if (!imageUrl) continue;
+          await env.DB.prepare(
+            "INSERT INTO product_images(product_id, image_url, alt_text, sort_order) VALUES(?, ?, ?, ?)"
+          ).bind(productId, imageUrl, text(image.alt_text, 200), index).run();
+        }
+      }
+    } catch {
+      return json({ error: "ذخیره محصول انجام نشد؛ شناسه یا کد کالا احتمالاً تکراری است." }, 409);
+    }
+    return json({ ok: true });
+  }
+
+  if (path.startsWith("/api/products/") && method === "DELETE") {
+    const id = integer(path.split("/").pop(), -1);
+    await env.DB.prepare("DELETE FROM products WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  // Customers and orders: administrator read/update endpoints.
+  if (path === "/api/customers" && method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT id, full_name, phone, email, created_at, updated_at FROM customers ORDER BY id DESC LIMIT 500"
+    ).all();
+    return json({ customers: rows.results || [] });
+  }
+
+  if (path === "/api/orders" && method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM orders ORDER BY id DESC LIMIT 500"
+    ).all();
+    return json({ orders: rows.results || [] });
+  }
+
+  if (path.startsWith("/api/orders/") && method === "GET") {
+    const id = integer(path.split("/").pop(), -1);
+    const order = await env.DB.prepare(
+      "SELECT * FROM orders WHERE id = ?"
+    ).bind(id).first();
+    if (!order) return json({ error: "سفارش پیدا نشد." }, 404);
+    const items = await env.DB.prepare(
+      "SELECT * FROM order_items WHERE order_id = ? ORDER BY id"
+    ).bind(id).all();
+    const payments = await env.DB.prepare(
+      "SELECT id, provider, reference_id, amount_toman, status, created_at FROM payments WHERE order_id = ? ORDER BY id DESC"
+    ).bind(id).all();
+    return json({ order, items: items.results || [], payments: payments.results || [] });
+  }
+
+  if (path.startsWith("/api/orders/") && method === "POST") {
+    const id = integer(path.split("/").pop(), -1);
+    const body = await readBody(request);
+    const allowedStatuses = ["pending", "processing", "shipped", "completed", "cancelled"];
+    const allowedPayments = ["unpaid", "pending", "paid", "failed", "refunded"];
+    if (!allowedStatuses.includes(body.status) || !allowedPayments.includes(body.payment_status)) {
+      return json({ error: "وضعیت سفارش یا پرداخت معتبر نیست." }, 400);
+    }
+    await env.DB.prepare(
+      "UPDATE orders SET status=?, payment_status=?, updated_at=? WHERE id=?"
+    ).bind(body.status, body.payment_status, now(), id).run();
+    return json({ ok: true });
+  }
+
+  // Payment is deliberately not simulated. Real gateway integration is added
+  // only after the merchant selects a provider and configures secrets in Cloudflare.
+  if (path === "/api/payments/create" && method === "POST") {
+    return json({
+      error: "درگاه پرداخت هنوز انتخاب و پیکربندی نشده است.",
+      payment_ready: false,
+    }, 501);
+  }
+
+  if (path === "/api/password" && method === "POST") {
+    const body = await readBody(request);
+    const password = String(body.password || "");
+    if (password.length < 12) {
+      return json({ error: "رمز جدید باید حداقل ۱۲ نویسه باشد." }, 400);
+    }
+    const admin = await env.DB.prepare("SELECT id FROM admins LIMIT 1").first();
+    if (!admin) return json({ error: "حساب مدیر پیدا نشد." }, 404);
+
+    const salt = hex(random(16));
+    const hash = await passwordHash(password, salt);
+    await env.DB.prepare(
+      "UPDATE admins SET password_hash=?, salt=? WHERE id=?"
+    ).bind(hash, salt, admin.id).run();
+    await env.DB.prepare("DELETE FROM admin_sessions").run();
+
+    return json({ ok: true }, 200, {
+      "set-cookie": sessionCookie("", 0),
+    });
+  }
+
+  // Pages table is preserved for the existing site and future content editor.
+  if (path === "/api/pages" && method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT id, slug, title, content FROM pages ORDER BY id"
+    ).all();
+    return json({ pages: rows.results || [] });
+  }
+
+  if (path === "/api/pages" && method === "POST") {
+    const body = await readBody(request);
+    const slug = text(body.slug, 120).toLowerCase();
+    const title = text(body.title, 180);
+    if (!/^[a-z0-9-]{2,120}$/.test(slug) || !title) {
+      return json({ error: "عنوان و شناسه صفحه معتبر الزامی است." }, 400);
+    }
+    try {
+      await env.DB.prepare(
+        `INSERT INTO pages(slug, title, content) VALUES(?, ?, ?)
+         ON CONFLICT(slug) DO UPDATE SET title=excluded.title, content=excluded.content`
+      ).bind(slug, title, text(body.content, 20000)).run();
+    } catch {
+      return json({ error: "ذخیره صفحه انجام نشد." }, 400);
+    }
+    return json({ ok: true });
+  }
+
+  // Upload images to the existing R2 binding MEDIA.
+  if (path === "/api/upload" && method === "POST") {
+    if (!env.MEDIA) return json({ error: "اتصال فضای ذخیره‌سازی MEDIA تنظیم نشده است." }, 500);
+
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+      return json({ error: "فقط تصویر با حجم حداکثر ۵ مگابایت مجاز است." }, 400);
+    }
+
+    const extensions = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+    };
+    const extension = extensions[file.type];
+    if (!extension) return json({ error: "فرمت تصویر پشتیبانی نمی‌شود." }, 400);
+
+    const key = `${Date.now()}-${hex(random(12))}.${extension}`;
+    await env.MEDIA.put(key, file.stream(), {
+      httpMetadata: { contentType: file.type },
+    });
+    return json({ key, url: `/media/${key}` });
+  }
+
+  return json({ error: "مسیر API پیدا نشد." }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname.startsWith("/api/")) {
+        return await api(request, env, url);
+      }
+
+      if (url.pathname.startsWith("/media/")) {
+        if (!env.MEDIA) return new Response("Storage unavailable", { status: 500 });
+        const key = decodeURIComponent(url.pathname.slice("/media/".length));
+        const object = await env.MEDIA.get(key);
+        if (!object) return new Response("Not found", { status: 404 });
+        return new Response(object.body, {
+          headers: {
+            "content-type": object.httpMetadata?.contentType || "application/octet-stream",
+            "cache-control": "public, max-age=31536000, immutable",
+          },
+        });
+      }
+
+      return env.ASSETS.fetch(request);
+    } catch (error) {
+      // Do not expose SQL, credentials, or internal exception details to visitors.
+      return json({ error: "خطای داخلی سرور. تنظیمات D1 و R2 را بررسی کنید." }, 500);
+    }
+  },
+};
