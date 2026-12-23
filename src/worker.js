@@ -89,6 +89,15 @@ function safeJson(value, fallback = {}) {
   return value && typeof value === "object" ? value : fallback;
 }
 
+function toBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 async function publicData(env) {
   const [settings, services, gallery, categories, products] = await Promise.all([
     env.DB.prepare("SELECT setting_key, setting_value FROM settings").all(),
@@ -542,29 +551,21 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Upload images to the existing R2 binding MEDIA.
+  // Store small images in the existing D1 settings table; no R2 bucket is used.
   if (path === "/api/upload" && method === "POST") {
-    if (!env.MEDIA) return json({ error: "اتصال فضای ذخیره‌سازی MEDIA تنظیم نشده است." }, 500);
-
     const form = await request.formData();
     const file = form.get("file");
-    if (!(file instanceof File) || file.size < 1 || file.size > 5 * 1024 * 1024) {
-      return json({ error: "فقط تصویر با حجم حداکثر ۵ مگابایت مجاز است." }, 400);
+    if (!(file instanceof File) || file.size < 1 || file.size > 600 * 1024) {
+      return json({ error: "برای استفاده از فضای رایگان، تصویر باید حداکثر ۶۰۰ کیلوبایت باشد." }, 400);
     }
-
-    const extensions = {
-      "image/jpeg": "jpg",
-      "image/png": "png",
-      "image/webp": "webp",
-      "image/gif": "gif",
-    };
-    const extension = extensions[file.type];
-    if (!extension) return json({ error: "فرمت تصویر پشتیبانی نمی‌شود." }, 400);
-
-    const key = `${Date.now()}-${hex(random(12))}.${extension}`;
-    await env.MEDIA.put(key, file.stream(), {
-      httpMetadata: { contentType: file.type },
-    });
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+    if (!allowedTypes.has(file.type)) return json({ error: "فرمت تصویر پشتیبانی نمی‌شود." }, 400);
+    const key = `${Date.now()}-${hex(random(12))}`;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
+    await env.DB.prepare(
+      "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
+    ).bind(`media:${key}`, dataUrl).run();
     return json({ key, url: `/media/${key}` });
   }
 
@@ -580,22 +581,25 @@ export default {
       }
 
       if (url.pathname.startsWith("/media/")) {
-        if (!env.MEDIA) return new Response("Storage unavailable", { status: 500 });
         const key = decodeURIComponent(url.pathname.slice("/media/".length));
-        const object = await env.MEDIA.get(key);
-        if (!object) return new Response("Not found", { status: 404 });
-        return new Response(object.body, {
-          headers: {
-            "content-type": object.httpMetadata?.contentType || "application/octet-stream",
-            "cache-control": "public, max-age=31536000, immutable",
-          },
+        if (!/^[a-zA-Z0-9-]{8,100}$/.test(key)) return new Response("Not found", { status: 404 });
+        const row = await env.DB.prepare(
+          "SELECT setting_value FROM settings WHERE setting_key = ?"
+        ).bind(`media:${key}`).first();
+        const match = row?.setting_value?.match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) return new Response("Not found", { status: 404 });
+        const binary = atob(match[2]);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return new Response(bytes, {
+          headers: { "content-type": match[1], "cache-control": "public, max-age=86400" },
         });
       }
 
       return env.ASSETS.fetch(request);
     } catch (error) {
       // Do not expose SQL, credentials, or internal exception details to visitors.
-      return json({ error: "خطای داخلی سرور. تنظیمات D1 و R2 را بررسی کنید." }, 500);
+      return json({ error: "خطای داخلی سرور. تنظیمات دیتابیس D1 را بررسی کنید." }, 500);
     }
   },
 };
