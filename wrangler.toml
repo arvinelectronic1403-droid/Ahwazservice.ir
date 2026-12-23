@@ -14,4 +14,4 @@ database_id = "5af34818-68d2-4fab-ba0b-3058515c9fc0"
 
 [vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
-# trigger fresh deployment
+# trigger deployment after reconnect
