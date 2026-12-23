@@ -155,7 +155,6 @@ async function api(request, env, url) {
   const path = url.pathname;
   const method = request.method;
 
-  // Public endpoints
   if (path === "/api/public" && method === "GET") {
     return json(await publicData(env));
   }
@@ -210,7 +209,7 @@ async function api(request, env, url) {
       "SELECT id, password_hash, salt FROM admins WHERE username = ?"
     ).bind(username).first();
 
-    if (!admin || !(await passwordHash(password, admin.salt) === admin.password_hash)) {
+    if (!admin || (await passwordHash(password, admin.salt)) !== admin.password_hash) {
       return json({ error: "نام کاربری یا رمز عبور اشتباه است." }, 401);
     }
 
@@ -235,7 +234,6 @@ async function api(request, env, url) {
     });
   }
 
-  // All remaining API routes require an active administrator session.
   if (!(await isAdmin(request, env))) {
     return json({ error: "ابتدا وارد پنل مدیریت شوید." }, 401);
   }
@@ -258,7 +256,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Services
   if (path === "/api/services" && method === "POST") {
     const body = await readBody(request);
     const title = text(body.title, 120);
@@ -290,7 +287,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Gallery
   if (path === "/api/gallery" && method === "POST") {
     const body = await readBody(request);
     const image = text(body.image, 500);
@@ -307,7 +303,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Categories
   if (path === "/api/categories" && method === "GET") {
     const rows = await env.DB.prepare(
       "SELECT * FROM categories ORDER BY sort_order, id"
@@ -360,7 +355,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Products
   if (path === "/api/products" && method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT p.*, c.title AS category_title
@@ -405,7 +399,6 @@ async function api(request, env, url) {
       Math.max(0, integer(body.compare_at_price_toman)),
       stock,
       body.is_featured ? 1 : 0,
-      now(),
     ];
 
     try {
@@ -416,14 +409,14 @@ async function api(request, env, url) {
            category_id=?, slug=?, sku=?, specifications_json=?, price_toman=?,
            compare_at_price_toman=?, stock_quantity=?, is_featured=?, updated_at=?
            WHERE id=?`
-        ).bind(...values, productId).run();
+        ).bind(...values, now(), productId).run();
       } else {
         const result = await env.DB.prepare(
           `INSERT INTO products(title, description, price, image_url, is_active,
            category_id, slug, sku, specifications_json, price_toman,
            compare_at_price_toman, stock_quantity, is_featured, created_at, updated_at)
            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(...values.slice(0, 13), now(), now()).run();
+        ).bind(...values, now(), now()).run();
         productId = result.meta?.last_row_id;
       }
 
@@ -436,7 +429,7 @@ async function api(request, env, url) {
           if (!imageUrl) continue;
           await env.DB.prepare(
             "INSERT INTO product_images(product_id, image_url, alt_text, sort_order) VALUES(?, ?, ?, ?)"
-          ).bind(productId, imageUrl, text(image.alt_text, 200), index).run();
+          ).bind(productId, imageUrl, text(typeof image === "string" ? "" : image.alt_text, 200), index).run();
         }
       }
     } catch {
@@ -451,7 +444,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Customers and orders: administrator read/update endpoints.
   if (path === "/api/customers" && method === "GET") {
     const rows = await env.DB.prepare(
       "SELECT id, full_name, phone, email, created_at, updated_at FROM customers ORDER BY id DESC LIMIT 500"
@@ -495,8 +487,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Payment is deliberately not simulated. Real gateway integration is added
-  // only after the merchant selects a provider and configures secrets in Cloudflare.
   if (path === "/api/payments/create" && method === "POST") {
     return json({
       error: "درگاه پرداخت هنوز انتخاب و پیکربندی نشده است.",
@@ -525,7 +515,6 @@ async function api(request, env, url) {
     });
   }
 
-  // Pages table is preserved for the existing site and future content editor.
   if (path === "/api/pages" && method === "GET") {
     const rows = await env.DB.prepare(
       "SELECT id, slug, title, content FROM pages ORDER BY id"
@@ -551,7 +540,6 @@ async function api(request, env, url) {
     return json({ ok: true });
   }
 
-  // Store small images in the existing D1 settings table; no R2 bucket is used.
   if (path === "/api/upload" && method === "POST") {
     const form = await request.formData();
     const file = form.get("file");
@@ -598,7 +586,6 @@ export default {
 
       return env.ASSETS.fetch(request);
     } catch (error) {
-      // Do not expose SQL, credentials, or internal exception details to visitors.
       return json({ error: "خطای داخلی سرور. تنظیمات دیتابیس D1 را بررسی کنید." }, 500);
     }
   },
