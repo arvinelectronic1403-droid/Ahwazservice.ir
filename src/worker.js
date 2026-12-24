@@ -244,7 +244,16 @@ async function api(request, env, url) {
 
   if (path === "/api/settings" && method === "POST") {
     const body = await readBody(request);
-    const allowed = ["phone", "address", "description", "logo", "site_title", "working_hours"];
+    const allowed = [
+      "phone",
+      "address",
+      "description",
+      "logo",
+      "site_title",
+      "working_hours",
+      "hero_title",
+      "hero_intro",
+    ];
     for (const key of allowed) {
       if (typeof body[key] === "string") {
         await env.DB.prepare(
@@ -560,6 +569,71 @@ async function api(request, env, url) {
   return json({ error: "مسیر API پیدا نشد." }, 404);
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
+
+async function injectHtml(response, pathname, env) {
+  if (
+    (pathname !== "/" && pathname !== "/index.html") ||
+    !response.headers.get("content-type")?.includes("text/html")
+  ) {
+    return response;
+  }
+
+  const [settings, html] = await Promise.all([
+    env.DB.prepare(
+      "SELECT setting_key, setting_value FROM settings WHERE setting_key IN (?, ?, ?)"
+    ).bind("hero_title", "hero_intro", "description").all(),
+    response.text(),
+  ]);
+  const values = Object.fromEntries(
+    (settings.results || []).map((row) => [row.setting_key, row.setting_value])
+  );
+  let output = html;
+
+  const heroTitle = typeof values.hero_title === "string" ? values.hero_title.trim() : "";
+  if (heroTitle) {
+    const lines = heroTitle
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    if (lines.length) {
+      const heading = lines.length === 1
+        ? escapeHtml(lines[0])
+        : `${escapeHtml(lines[0])}<br><em>${lines.slice(1).map(escapeHtml).join("<br>")}</em>`;
+      output = output.replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, `<h1>${heading}</h1>`);
+    }
+  }
+
+  const introRaw = typeof values.hero_intro === "string" ? values.hero_intro.trim() : "";
+  const intro = introRaw || (typeof values.description === "string" ? values.description : "");
+  if (intro) {
+    output = output.replace(
+      /(<p id="intro"[^>]*>)[\s\S]*?(<\/p>)/i,
+      (_match, opening, closing) => `${opening}${escapeHtml(intro)}${closing}`
+    );
+  }
+
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("etag");
+  headers.delete("content-encoding");
+  headers.set("cache-control", "no-store");
+  return new Response(output, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -584,7 +658,11 @@ export default {
         });
       }
 
-      return env.ASSETS.fetch(request);
+      return injectHtml(
+        await env.ASSETS.fetch(request),
+        new URL(request.url).pathname,
+        env
+      );
     } catch (error) {
       return json({ error: "خطای داخلی سرور. تنظیمات دیتابیس D1 را بررسی کنید." }, 500);
     }
