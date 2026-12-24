@@ -4,6 +4,14 @@
 
 PRAGMA foreign_keys = ON;
 
+-- Upgrade the original core schema to the names and columns used by the Worker.
+ALTER TABLE sessions RENAME TO admin_sessions;
+ALTER TABLE settings RENAME COLUMN key TO setting_key;
+ALTER TABLE settings RENAME COLUMN value TO setting_value;
+ALTER TABLE services ADD COLUMN image_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;
+UPDATE services SET image_url = image WHERE image_url = '' AND image <> '';
+
 -- 1. Product categories
 CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,7 +40,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_products_slug
 ON products(slug);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_products_sku
-ON products(sku);
+ON products(sku)
+WHERE sku IS NOT NULL AND sku <> '';
 
 CREATE INDEX IF NOT EXISTS idx_products_category
 ON products(category_id);
@@ -115,7 +124,7 @@ CREATE TABLE IF NOT EXISTS order_items (
 
 -- 8. Payment records
 CREATE TABLE IF NOT EXISTS payments (
-id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id INTEGER NOT NULL,
     provider TEXT NOT NULL DEFAULT '',
     authority TEXT NOT NULL DEFAULT '',
@@ -128,7 +137,15 @@ id INTEGER PRIMARY KEY AUTOINCREMENT,
         REFERENCES orders(id) ON DELETE CASCADE
 );
 
--- 9. Indexes
+-- 9. Editable pages
+CREATE TABLE IF NOT EXISTS pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT ''
+);
+
+-- 10. Indexes
 CREATE INDEX IF NOT EXISTS idx_product_images_product
 ON product_images(product_id);
 
