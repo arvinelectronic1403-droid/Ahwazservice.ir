@@ -48,6 +48,8 @@ INSERT OR IGNORE INTO settings(key, value) VALUES
     ('phone', '061-XXXXXXXX'),
     ('address', 'اهواز، آدرس دفتر خود را وارد کنید'),
     ('description', 'مشاوره، تأمین و اجرای سیستم‌های حفاظتی، نظارتی و زیرساخت شبکه.'),
+    ('hero_title', 'امنیت و زیرساخت، با اجرای تخصصی'),
+    ('hero_description', 'مشاوره، تأمین و اجرای سیستم‌های حفاظتی، نظارتی و زیرساخت شبکه.'),
     ('logo', '');
 
 INSERT INTO services(title, description, sort_order)

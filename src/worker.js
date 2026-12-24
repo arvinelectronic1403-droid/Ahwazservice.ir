@@ -244,7 +244,7 @@ async function api(request, env, url) {
 
   if (path === "/api/settings" && method === "POST") {
     const body = await readBody(request);
-    const allowed = ["phone", "address", "description", "logo", "site_title", "working_hours"];
+    const allowed = ["hero_title", "hero_description", "phone", "address", "description", "logo", "site_title", "working_hours"];
     for (const key of allowed) {
       if (typeof body[key] === "string") {
         await env.DB.prepare(
