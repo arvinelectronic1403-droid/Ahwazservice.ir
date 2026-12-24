@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:init": "wrangler d1 execute arvin-electronic-db --remote --file=./schema.sql"
+    "db:init": "wrangler d1 migrations apply arvin-electronic-db --remote",
+    "db:init:local": "wrangler d1 migrations apply arvin-electronic-db --local"
   },
   "devDependencies": {
     "wrangler": "^4.50.0"
