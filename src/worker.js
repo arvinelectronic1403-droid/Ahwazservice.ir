@@ -47,8 +47,9 @@ function getCookie(request, name) {
     ?.slice(name.length + 1) || "";
 }
 
-function sessionCookie(token, maxAge = 28800) {
-  return `arvin_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+function sessionCookie(token, maxAge = 28800, secure = true) {
+  const secureAttribute = secure ? "; Secure" : "";
+  return `arvin_session=${token}; HttpOnly${secureAttribute}; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
 
 async function isAdmin(request, env) {
@@ -154,6 +155,7 @@ async function adminData(env) {
 async function api(request, env, url) {
   const path = url.pathname;
   const method = request.method;
+  const secureCookie = url.protocol === "https:";
 
   if (path === "/api/public" && method === "GET") {
     return json(await publicData(env));
@@ -219,7 +221,7 @@ async function api(request, env, url) {
       "INSERT INTO admin_sessions(token_hash, expires_at) VALUES(?, ?)"
     ).bind(await digest(token), expiresAt).run();
 
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token) });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, 28800, secureCookie) });
   }
 
   if (path === "/api/logout" && method === "POST") {
@@ -230,7 +232,7 @@ async function api(request, env, url) {
       ).bind(await digest(token)).run();
     }
     return json({ ok: true }, 200, {
-      "set-cookie": sessionCookie("", 0),
+      "set-cookie": sessionCookie("", 0, secureCookie),
     });
   }
 
@@ -511,7 +513,7 @@ async function api(request, env, url) {
     await env.DB.prepare("DELETE FROM admin_sessions").run();
 
     return json({ ok: true }, 200, {
-      "set-cookie": sessionCookie("", 0),
+      "set-cookie": sessionCookie("", 0, secureCookie),
     });
   }
 
@@ -550,10 +552,21 @@ async function api(request, env, url) {
     if (!allowedTypes.has(file.type)) return json({ error: "فرمت تصویر پشتیبانی نمی‌شود." }, 400);
     const key = `${Date.now()}-${hex(random(12))}`;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
-    await env.DB.prepare(
-      "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
-    ).bind(`media:${key}`, dataUrl).run();
+    if (env.MEDIA) {
+      try {
+        await env.MEDIA.put(key, bytes, {
+          httpMetadata: { contentType: file.type, cacheControl: "public, max-age=86400" },
+        });
+      } catch (error) {
+        console.error("R2 image upload failed", error);
+        return json({ error: "ذخیره تصویر در فضای R2 انجام نشد." }, 503);
+      }
+    } else {
+      const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
+      await env.DB.prepare(
+        "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
+      ).bind(`media:${key}`, dataUrl).run();
+    }
     return json({ key, url: `/media/${key}` });
   }
 
@@ -571,6 +584,18 @@ export default {
       if (url.pathname.startsWith("/media/")) {
         const key = decodeURIComponent(url.pathname.slice("/media/".length));
         if (!/^[a-zA-Z0-9-]{8,100}$/.test(key)) return new Response("Not found", { status: 404 });
+        if (env.MEDIA) {
+          const object = await env.MEDIA.get(key);
+          if (object) {
+            return new Response(object.body, {
+              headers: {
+                "content-type": object.httpMetadata?.contentType || "application/octet-stream",
+                "cache-control": object.httpMetadata?.cacheControl || "public, max-age=86400",
+                "x-content-type-options": "nosniff",
+              },
+            });
+          }
+        }
         const row = await env.DB.prepare(
           "SELECT setting_value FROM settings WHERE setting_key = ?"
         ).bind(`media:${key}`).first();
@@ -580,7 +605,11 @@ export default {
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         return new Response(bytes, {
-          headers: { "content-type": match[1], "cache-control": "public, max-age=86400" },
+          headers: {
+            "content-type": match[1],
+            "cache-control": "public, max-age=86400",
+            "x-content-type-options": "nosniff",
+          },
         });
       }
 
