@@ -12,13 +12,8 @@ binding = "DB"
 database_name = "arvin-electronic-db"
 database_id = "5af34818-68d2-4fab-ba0b-3058515c9fc0"
 
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "arvin-electronic-media"
-
 [vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
-# trigger deployment after reconnect
 
 [env.preview]
 name = "arvin-electronic-redesign-preview"
@@ -33,10 +28,6 @@ run_worker_first = ["/api/*", "/media/*"]
 binding = "DB"
 database_name = "arvin-electronic-preview-db"
 database_id = "REPLACE_WITH_PREVIEW_D1_DATABASE_ID"
-
-[[env.preview.r2_buckets]]
-binding = "MEDIA"
-bucket_name = "arvin-electronic-media-preview"
 
 [env.preview.vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
