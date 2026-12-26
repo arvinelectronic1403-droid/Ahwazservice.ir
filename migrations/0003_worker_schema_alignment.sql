@@ -17,6 +17,11 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     token_hash TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS admin_rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    window_started_at INTEGER NOT NULL,
+    attempt_count INTEGER NOT NULL
+);
 INSERT OR IGNORE INTO admin_sessions(token_hash, expires_at)
 SELECT token_hash, expires_at FROM sessions;
 

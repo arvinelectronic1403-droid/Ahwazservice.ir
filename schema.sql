@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     expires_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS admin_rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    window_started_at INTEGER NOT NULL,
+    attempt_count INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     setting_key TEXT PRIMARY KEY,
     setting_value TEXT NOT NULL
