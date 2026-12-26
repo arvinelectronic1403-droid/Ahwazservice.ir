@@ -6,15 +6,24 @@ class TestD1 {
   constructor() {
     this.limits = new Map();
     this.sessions = new Map();
+    this.settings = new Map();
   }
 
   prepare(query) {
     return {
       bind: (...values) => ({
         first: async () => this.first(query, values),
-        run: async () => ({ meta: { changes: 0 } }),
+        run: async () => this.run(query, values),
       }),
     };
+  }
+
+  async run(query, values) {
+    if (query.includes("INSERT INTO settings(setting_key, setting_value)")) {
+      this.settings.set(values[0], values[1]);
+      return { meta: { changes: 1 } };
+    }
+    return { meta: { changes: 0 } };
   }
 
   async first(query, values) {
@@ -34,6 +43,10 @@ class TestD1 {
       return this.sessions.get(values[0]) || null;
     }
     if (query.includes("SELECT id, password_hash, salt FROM admins")) return null;
+    if (query.includes("SELECT setting_value FROM settings")) {
+      const value = this.settings.get(values[0]);
+      return value ? { setting_value: value } : null;
+    }
     return null;
   }
 }
@@ -94,7 +107,7 @@ test("uploads reject a MIME type that does not match the file signature", async 
     "SHA-256",
     new TextEncoder().encode(token),
   ))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const env = { DB: new TestD1(), MEDIA: { put: async () => assert.fail("invalid image must not be stored") } };
+  const env = { DB: new TestD1() };
   env.DB.sessions.set(hash, { expires_at: Date.now() + 60_000 });
 
   const form = new FormData();
@@ -112,6 +125,40 @@ test("uploads reject a MIME type that does not match the file signature", async 
   }), env);
 
   assert.equal(response.status, 400);
+});
+
+test("valid images upload to and are served from D1 without R2", async () => {
+  const token = "known-session-token";
+  const hash = [...new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  ))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const env = { DB: new TestD1() };
+  env.DB.sessions.set(hash, { expires_at: Date.now() + 60_000 });
+
+  const png = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const form = new FormData();
+  form.append("file", new File([png], "image.png", { type: "image/png" }));
+  const upload = await worker.fetch(new Request("https://example.test/api/upload", {
+    method: "POST",
+    headers: {
+      Origin: "https://example.test",
+      Cookie: `arvin_session=${token}`,
+      "CF-Connecting-IP": "192.0.2.3",
+    },
+    body: form,
+  }), env);
+
+  assert.equal(upload.status, 200);
+  const uploaded = await upload.json();
+  assert.ok(uploaded.url.startsWith("/media/"));
+
+  const media = await worker.fetch(request(uploaded.url), env);
+  assert.equal(media.status, 200);
+  assert.equal(media.headers.get("content-type"), "image/png");
+  assert.deepEqual(new Uint8Array(await media.arrayBuffer()), png);
 });
 
 test("non-local HTTP requests are redirected to HTTPS", async () => {

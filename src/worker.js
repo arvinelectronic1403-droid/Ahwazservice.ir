@@ -621,21 +621,10 @@ async function api(request, env, url) {
     if (!hasValidImageSignature(file.type, bytes)) {
       return json({ error: "محتوای فایل با فرمت تصویر اعلام‌شده مطابقت ندارد." }, 400);
     }
-    if (env.MEDIA) {
-      try {
-        await env.MEDIA.put(key, bytes, {
-          httpMetadata: { contentType: file.type, cacheControl: "public, max-age=86400" },
-        });
-      } catch (error) {
-        console.error("R2 image upload failed", error);
-        return json({ error: "ذخیره تصویر در فضای R2 انجام نشد." }, 503);
-      }
-    } else {
-      const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
-      await env.DB.prepare(
-        "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
-      ).bind(`media:${key}`, dataUrl).run();
-    }
+    const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
+    await env.DB.prepare(
+      "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
+    ).bind(`media:${key}`, dataUrl).run();
     return json({ key, url: `/media/${key}` });
   }
 
@@ -659,18 +648,6 @@ export default {
       if (url.pathname.startsWith("/media/")) {
         const key = decodeURIComponent(url.pathname.slice("/media/".length));
         if (!/^[a-zA-Z0-9-]{8,100}$/.test(key)) return new Response("Not found", { status: 404 });
-        if (env.MEDIA) {
-          const object = await env.MEDIA.get(key);
-          if (object) {
-            return new Response(object.body, {
-              headers: {
-                "content-type": object.httpMetadata?.contentType || "application/octet-stream",
-                "cache-control": object.httpMetadata?.cacheControl || "public, max-age=86400",
-                "x-content-type-options": "nosniff",
-              },
-            });
-          }
-        }
         const row = await env.DB.prepare(
           "SELECT setting_value FROM settings WHERE setting_key = ?"
         ).bind(`media:${key}`).first();
