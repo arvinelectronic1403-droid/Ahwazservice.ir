@@ -2,6 +2,7 @@
   "name": "arvin-electronic-cloudflare",
   "version": "1.0.1",
   "private": true,
+  "type": "module",
   "description": "Persian RTL business website for Arvin Electronic on Cloudflare Workers",
   "scripts": {
     "dev": "wrangler dev",

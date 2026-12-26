@@ -47,8 +47,56 @@ function getCookie(request, name) {
     ?.slice(name.length + 1) || "";
 }
 
-function sessionCookie(token, maxAge = 28800) {
-  return `arvin_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+function sessionCookie(token, maxAge = 28800, secure = true) {
+  const secureAttribute = secure ? "; Secure" : "";
+  return `arvin_session=${token}; HttpOnly${secureAttribute}; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+}
+
+export function hasValidImageSignature(type, bytes) {
+  const startsWith = (...signature) => signature.every((byte, index) => bytes[index] === byte);
+  if (type === "image/jpeg") return startsWith(0xff, 0xd8, 0xff);
+  if (type === "image/png") return startsWith(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  if (type === "image/gif") {
+    return startsWith(0x47, 0x49, 0x46, 0x38, 0x37, 0x61)
+      || startsWith(0x47, 0x49, 0x46, 0x38, 0x39, 0x61);
+  }
+  if (type === "image/webp") {
+    return startsWith(0x52, 0x49, 0x46, 0x46)
+      && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  }
+  return false;
+}
+
+async function rateLimit(request, env, scope, maximum, windowMs = 15 * 60 * 1000) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const bucket = await digest(`${scope}:${ip}`);
+  const timestamp = Date.now();
+  const windowStart = timestamp - windowMs;
+  const attempt = await env.DB.prepare(
+    `INSERT INTO admin_rate_limits(bucket_key, window_started_at, attempt_count)
+     VALUES(?, ?, 1)
+     ON CONFLICT(bucket_key) DO UPDATE SET
+       attempt_count = CASE WHEN admin_rate_limits.window_started_at <= ? THEN 1
+                            ELSE admin_rate_limits.attempt_count + 1 END,
+       window_started_at = CASE WHEN admin_rate_limits.window_started_at <= ?
+                                THEN excluded.window_started_at
+                                ELSE admin_rate_limits.window_started_at END
+     RETURNING window_started_at, attempt_count`
+  ).bind(bucket, timestamp, windowStart, windowStart).first();
+
+  if (!attempt || !Number.isSafeInteger(Number(attempt.attempt_count))) {
+    return json({ error: "محدودیت درخواست در دسترس نیست." }, 503);
+  }
+  if (Number(attempt.attempt_count) <= maximum) return null;
+  const retryAfter = Math.max(
+    1,
+    Math.ceil((Number(attempt.window_started_at) + windowMs - timestamp) / 1000)
+  );
+  return json(
+    { error: "تعداد تلاش‌ها بیش از حد مجاز است؛ کمی بعد دوباره امتحان کنید." },
+    429,
+    { "retry-after": String(retryAfter) }
+  );
 }
 
 async function isAdmin(request, env) {
@@ -154,6 +202,11 @@ async function adminData(env) {
 async function api(request, env, url) {
   const path = url.pathname;
   const method = request.method;
+  const secureCookie = url.protocol === "https:";
+
+  if (method !== "GET" && method !== "HEAD" && request.headers.get("Origin") !== url.origin) {
+    return json({ error: "مبدأ درخواست معتبر نیست." }, 403);
+  }
 
   if (path === "/api/public" && method === "GET") {
     return json(await publicData(env));
@@ -180,6 +233,8 @@ async function api(request, env, url) {
   }
 
   if (path === "/api/setup" && method === "POST") {
+    const limited = await rateLimit(request, env, "setup", 5);
+    if (limited) return limited;
     const existing = await env.DB.prepare("SELECT id FROM admins LIMIT 1").first();
     if (existing) return json({ error: "مدیر قبلاً ساخته شده است." }, 409);
 
@@ -195,13 +250,17 @@ async function api(request, env, url) {
 
     const salt = hex(random(16));
     const hash = await passwordHash(password, salt);
-    await env.DB.prepare(
-      "INSERT INTO admins(username, password_hash, salt) VALUES(?, ?, ?)"
+    const result = await env.DB.prepare(
+      `INSERT INTO admins(username, password_hash, salt)
+       SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM admins)`
     ).bind(username, hash, salt).run();
+    if (!result.meta?.changes) return json({ error: "مدیر قبلاً ساخته شده است." }, 409);
     return json({ ok: true });
   }
 
   if (path === "/api/login" && method === "POST") {
+    const limited = await rateLimit(request, env, "login", 10);
+    if (limited) return limited;
     const body = await readBody(request);
     const username = text(body.username, 30);
     const password = String(body.password || "");
@@ -209,17 +268,20 @@ async function api(request, env, url) {
       "SELECT id, password_hash, salt FROM admins WHERE username = ?"
     ).bind(username).first();
 
-    if (!admin || (await passwordHash(password, admin.salt)) !== admin.password_hash) {
+    const candidateHash = await passwordHash(password, admin?.salt || "unknown-admin");
+    if (!admin || candidateHash !== admin.password_hash) {
       return json({ error: "نام کاربری یا رمز عبور اشتباه است." }, 401);
     }
 
+    const bucket = await digest(`login:${request.headers.get("CF-Connecting-IP") || "unknown"}`);
+    await env.DB.prepare("DELETE FROM admin_rate_limits WHERE bucket_key = ?").bind(bucket).run();
     const token = hex(random(32));
     const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
     await env.DB.prepare(
       "INSERT INTO admin_sessions(token_hash, expires_at) VALUES(?, ?)"
     ).bind(await digest(token), expiresAt).run();
 
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token) });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, 28800, secureCookie) });
   }
 
   if (path === "/api/logout" && method === "POST") {
@@ -230,7 +292,7 @@ async function api(request, env, url) {
       ).bind(await digest(token)).run();
     }
     return json({ ok: true }, 200, {
-      "set-cookie": sessionCookie("", 0),
+      "set-cookie": sessionCookie("", 0, secureCookie),
     });
   }
 
@@ -497,11 +559,17 @@ async function api(request, env, url) {
   if (path === "/api/password" && method === "POST") {
     const body = await readBody(request);
     const password = String(body.password || "");
+    const currentPassword = String(body.current_password || "");
     if (password.length < 12) {
       return json({ error: "رمز جدید باید حداقل ۱۲ نویسه باشد." }, 400);
     }
-    const admin = await env.DB.prepare("SELECT id FROM admins LIMIT 1").first();
+    const admin = await env.DB.prepare(
+      "SELECT id, password_hash, salt FROM admins LIMIT 1"
+    ).first();
     if (!admin) return json({ error: "حساب مدیر پیدا نشد." }, 404);
+    if ((await passwordHash(currentPassword, admin.salt)) !== admin.password_hash) {
+      return json({ error: "رمز فعلی نادرست است." }, 403);
+    }
 
     const salt = hex(random(16));
     const hash = await passwordHash(password, salt);
@@ -511,7 +579,7 @@ async function api(request, env, url) {
     await env.DB.prepare("DELETE FROM admin_sessions").run();
 
     return json({ ok: true }, 200, {
-      "set-cookie": sessionCookie("", 0),
+      "set-cookie": sessionCookie("", 0, secureCookie),
     });
   }
 
@@ -550,10 +618,24 @@ async function api(request, env, url) {
     if (!allowedTypes.has(file.type)) return json({ error: "فرمت تصویر پشتیبانی نمی‌شود." }, 400);
     const key = `${Date.now()}-${hex(random(12))}`;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
-    await env.DB.prepare(
-      "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
-    ).bind(`media:${key}`, dataUrl).run();
+    if (!hasValidImageSignature(file.type, bytes)) {
+      return json({ error: "محتوای فایل با فرمت تصویر اعلام‌شده مطابقت ندارد." }, 400);
+    }
+    if (env.MEDIA) {
+      try {
+        await env.MEDIA.put(key, bytes, {
+          httpMetadata: { contentType: file.type, cacheControl: "public, max-age=86400" },
+        });
+      } catch (error) {
+        console.error("R2 image upload failed", error);
+        return json({ error: "ذخیره تصویر در فضای R2 انجام نشد." }, 503);
+      }
+    } else {
+      const dataUrl = `data:${file.type};base64,${toBase64(bytes)}`;
+      await env.DB.prepare(
+        "INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)"
+      ).bind(`media:${key}`, dataUrl).run();
+    }
     return json({ key, url: `/media/${key}` });
   }
 
@@ -563,6 +645,12 @@ async function api(request, env, url) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (
+      url.protocol === "http:"
+      && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    ) {
+      return Response.redirect(`https://${url.host}${url.pathname}${url.search}`, 308);
+    }
     try {
       if (url.pathname.startsWith("/api/")) {
         return await api(request, env, url);
@@ -571,6 +659,18 @@ export default {
       if (url.pathname.startsWith("/media/")) {
         const key = decodeURIComponent(url.pathname.slice("/media/".length));
         if (!/^[a-zA-Z0-9-]{8,100}$/.test(key)) return new Response("Not found", { status: 404 });
+        if (env.MEDIA) {
+          const object = await env.MEDIA.get(key);
+          if (object) {
+            return new Response(object.body, {
+              headers: {
+                "content-type": object.httpMetadata?.contentType || "application/octet-stream",
+                "cache-control": object.httpMetadata?.cacheControl || "public, max-age=86400",
+                "x-content-type-options": "nosniff",
+              },
+            });
+          }
+        }
         const row = await env.DB.prepare(
           "SELECT setting_value FROM settings WHERE setting_key = ?"
         ).bind(`media:${key}`).first();
@@ -580,7 +680,11 @@ export default {
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         return new Response(bytes, {
-          headers: { "content-type": match[1], "cache-control": "public, max-age=86400" },
+          headers: {
+            "content-type": match[1],
+            "cache-control": "public, max-age=86400",
+            "x-content-type-options": "nosniff",
+          },
         });
       }
 

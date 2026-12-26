@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="180" y1="110" x2="1390" y2="920" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#183958"/>
+      <stop offset=".52" stop-color="#0B2039"/>
+      <stop offset="1" stop-color="#071629"/>
+    </linearGradient>
+    <linearGradient id="camera" x1="390" y1="310" x2="1000" y2="650" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E9F1F8"/>
+      <stop offset=".48" stop-color="#93A7B9"/>
+      <stop offset="1" stop-color="#40566C"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="355" y1="419" x2="525" y2="542" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#54B2FF"/>
+      <stop offset=".42" stop-color="#0D477C"/>
+      <stop offset="1" stop-color="#071629"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 487 -611 0 613 455)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1687FF" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#1687FF" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M56 0H0v56" stroke="#9BCBFF" stroke-opacity=".08"/>
+    </pattern>
+    <filter id="shadow" x="262" y="290" width="1045" height="620" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1600v1000H0z"/>
+  <path fill="url(#glow)" d="M0 0h1600v1000H0z"/>
+  <path fill="url(#grid)" d="M0 0h1600v1000H0z"/>
+  <circle cx="342" cy="285" r="165" stroke="#8DC8FF" stroke-opacity=".12"/>
+  <circle cx="342" cy="285" r="216" stroke="#8DC8FF" stroke-opacity=".08"/>
+  <path d="M0 761h1600v239H0z" fill="#071629" fill-opacity=".72"/>
+  <path d="M0 760h1600" stroke="#1687FF" stroke-opacity=".36"/>
+  <g fill="#102B49" stroke="#6FB4F3" stroke-opacity=".25">
+    <path d="M0 630h155v130H0zM178 559h128v201H178zM326 656h167v104H326zM1205 591h139v169h-139zM1369 515h110v245h-110zM1501 636h99v124h-99z"/>
+    <path d="M46 663h22v22H46zM88 663h22v22H88zM46 710h22v22H46zM217 595h19v23h-19zM253 595h19v23h-19zM217 640h19v23h-19zM1245 624h20v22h-20zM1281 624h20v22h-20zM1401 552h18v23h-18zM1437 552h18v23h-18zM1401 599h18v23h-18z"/>
+  </g>
+  <path d="M1317 164h56v226h-56z" fill="#162E47" stroke="#A4BDCE" stroke-opacity=".4" stroke-width="8"/>
+  <path d="M1344 371v195c0 51-41 92-92 92h-51" stroke="#72899C" stroke-width="34" stroke-linecap="round"/>
+  <path d="M1214 644h-72" stroke="#8FA3B4" stroke-width="34" stroke-linecap="round"/>
+  <ellipse cx="751" cy="755" rx="480" ry="81" fill="#020B15" fill-opacity=".55" filter="url(#shadow)"/>
+  <g transform="rotate(-8 790 475)">
+    <path d="M527 394c17-41 57-68 101-68h350c54 0 98 44 98 98v64c0 54-44 98-98 98H628c-58 0-105-47-105-105v-43c0-15 1-30 4-44Z" fill="url(#camera)" stroke="#D7E5F0" stroke-opacity=".48" stroke-width="8"/>
+    <path d="M910 356h71c54 0 98 44 98 98v64c0 54-44 98-98 98h-71V356Z" fill="#647B8F" fill-opacity=".5"/>
+    <path d="M501 393h-89c-36 0-65 29-65 65v34c0 36 29 65 65 65h89l52-47v-70l-52-47Z" fill="#D9E4EC" stroke="#F0F6FA" stroke-width="8"/>
+    <path d="M417 407h-7c-29 0-52 23-52 52v32c0 29 23 52 52 52h7V407Z" fill="url(#lens)" stroke="#A6D7FF" stroke-opacity=".75" stroke-width="7"/>
+    <ellipse cx="400" cy="475" rx="17" ry="26" fill="#071629"/>
+    <path d="M632 350h123" stroke="#fff" stroke-opacity=".62" stroke-width="10" stroke-linecap="round"/>
+    <path d="M707 594h174" stroke="#213B54" stroke-opacity=".52" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="1020" cy="391" r="9" fill="#F04E55"/>
+    <circle cx="1020" cy="391" r="19" stroke="#F04E55" stroke-opacity=".38" stroke-width="5"/>
+  </g>
+  <path d="m1084 766 88-38" stroke="#1687FF" stroke-opacity=".55" stroke-width="2"/>
+  <circle cx="1080" cy="768" r="5" fill="#F04E55"/>
+  <text x="1147" y="717" fill="#B7D9F9" font-family="Arial,sans-serif" font-size="17" letter-spacing="3">SECURITY SYSTEMS</text>
+  <text x="124" y="880" fill="#8CB9E2" fill-opacity=".62" font-family="Arial,sans-serif" font-size="17" letter-spacing="5">ARVIN ELECTRONIC</text>
+</svg>
