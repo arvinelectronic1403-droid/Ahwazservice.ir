@@ -7,7 +7,7 @@
     <meta name="robots" content="noindex, nofollow">
     <title>مدیریت سایت | آروین الکترونیک</title>
     <link rel="stylesheet" href="/admin.css">
-  </head>
+  <style>.dashboard-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dashboard-actions a{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}@media(max-width:560px){.dashboard-actions{width:100%}}</style></head>
   <body>
     <main class="wrap">
       <header class="admin-header">
@@ -50,7 +50,7 @@
       <section id="dashboard" hidden>
         <div class="dashboard-title">
           <div><p class="eyebrow">مدیریت محتوا</p><h1>پنل مدیریت</h1></div>
-          <button class="secondary-button" id="logout" type="button">خروج از حساب</button>
+          <div class="dashboard-actions"><a class="secondary-button" href="/admin-builder.html">صفحه‌ساز تصویری</a><button class="secondary-button" id="logout" type="button">خروج از حساب</button></div>
         </div>
         <p id="dashboard-msg" class="msg" aria-live="polite"></p>
         <div class="dashboard-grid">

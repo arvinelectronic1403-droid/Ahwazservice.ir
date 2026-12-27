@@ -130,6 +130,10 @@ function setBrand(settings) {
 }
 
 async function loadPublicContent() {
+  if (typeof window.renderPublishedArvinBuilder === "function") {
+    const rendered = await window.renderPublishedArvinBuilder();
+    if (rendered) return;
+  }
   const response = await fetch("/api/public", { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error("بارگذاری اطلاعات سایت انجام نشد.");
   const data = await response.json();
