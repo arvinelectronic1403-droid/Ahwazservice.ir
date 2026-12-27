@@ -137,6 +137,97 @@ function safeJson(value, fallback = {}) {
   return value && typeof value === "object" ? value : fallback;
 }
 
+
+const BUILDER_DRAFT_KEY = "page_builder:draft:v1";
+const BUILDER_PUBLISHED_KEY = "page_builder:published:v1";
+const BUILDER_PUBLISHED_AT_KEY = "page_builder:published_at";
+
+function boundedNumber(value, fallback, min, max) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+
+function validBuilderColor(value, fallback = "transparent") {
+  const color = String(value ?? fallback).trim();
+  return /^(transparent|#[0-9a-f]{3,8}|rgba?\([0-9.,%\s]+\)|hsla?\([0-9.,%\s]+\)|white|black)$/i.test(color)
+    ? color : fallback;
+}
+
+function validBuilderImageUrl(value) {
+  const source = String(value ?? "").trim();
+  if (/^\/media\/[a-zA-Z0-9-]{8,100}$/.test(source)) return source;
+  if (/^https:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?(?:\/[^\s"'<>]*)?$/i.test(source)) return source.slice(0, 1200);
+  return "";
+}
+
+function normalizeBuilderProject(input) {
+  if (!input || typeof input !== "object" || !Array.isArray(input.elements)) return null;
+  const width = boundedNumber(input.width, 1440, 320, 3840);
+  const height = boundedNumber(input.height, 1000, 400, 10000);
+  if (input.elements.length > 250) return null;
+  const allowedTypes = new Set(["text", "heading", "button", "image", "shape"]);
+  const elements = [];
+  for (const raw of input.elements) {
+    if (!raw || typeof raw !== "object" || !allowedTypes.has(raw.type)) return null;
+    const type = raw.type;
+    const src = type === "image" ? validBuilderImageUrl(raw.src) : "";
+    if (type === "image" && !src) return null;
+    const fontFamily = String(raw.fontFamily || "Tahoma, Arial, sans-serif").slice(0, 160);
+    if (!/^[A-Za-z0-9 ,"'_-]+$/.test(fontFamily)) return null;
+    const align = ["right", "center", "left"].includes(raw.align) ? raw.align : "right";
+    const shape = ["rect", "circle", "line"].includes(raw.shape) ? raw.shape : "rect";
+    elements.push({
+      id: String(raw.id || crypto.randomUUID()).slice(0, 80),
+      name: String(raw.name || "جزء صفحه").slice(0, 120),
+      type,
+      x: boundedNumber(raw.x, 0, -5000, 10000),
+      y: boundedNumber(raw.y, 0, -5000, 12000),
+      w: boundedNumber(raw.w, 160, 8, 3840),
+      h: boundedNumber(raw.h, 60, 5, 10000),
+      text: String(raw.text || "").slice(0, 4000),
+      color: validBuilderColor(raw.color, "#ffffff"),
+      bg: validBuilderColor(raw.bg, "transparent"),
+      fontSize: boundedNumber(raw.fontSize, 20, 6, 240),
+      fontFamily,
+      weight: ["400", "500", "600", "700", "800", "900"].includes(String(raw.weight)) ? String(raw.weight) : "700",
+      align,
+      radius: boundedNumber(raw.radius, 0, 0, 500),
+      border: validBuilderColor(raw.border, "transparent"),
+      borderWidth: boundedNumber(raw.borderWidth, 0, 0, 40),
+      opacity: boundedNumber(raw.opacity, 1, 0, 1),
+      shadow: Boolean(raw.shadow),
+      src,
+      fit: raw.fit === "contain" ? "contain" : "cover",
+      locked: Boolean(raw.locked),
+      hidden: Boolean(raw.hidden),
+      z: boundedNumber(raw.z, 1, -1000, 10000),
+      shape,
+    });
+  }
+  return {
+    version: 1,
+    name: String(input.name || "صفحه اصلی آروین الکترونیک").slice(0, 160),
+    width,
+    height,
+    background: validBuilderColor(input.background, "#04112a"),
+    elements,
+  };
+}
+
+async function readBuilderSetting(env, key) {
+  const row = await env.DB.prepare(
+    "SELECT setting_value FROM settings WHERE setting_key = ?"
+  ).bind(key).first();
+  return row?.setting_value || null;
+}
+
+async function writeBuilderSetting(env, key, value) {
+  await env.DB.prepare(
+    `INSERT INTO settings(setting_key, setting_value) VALUES(?, ?)
+     ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value`
+  ).bind(key, value).run();
+}
+
 function toBase64(bytes) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -210,6 +301,12 @@ async function api(request, env, url) {
 
   if (path === "/api/public" && method === "GET") {
     return json(await publicData(env));
+  }
+
+  if (path === "/api/builder/published" && method === "GET") {
+    const raw = await readBuilderSetting(env, BUILDER_PUBLISHED_KEY);
+    if (!raw) return json({ project: null });
+    return json({ project: safeJson(raw, null) });
   }
 
   if (path.startsWith("/api/products/") && method === "GET") {
@@ -298,6 +395,42 @@ async function api(request, env, url) {
 
   if (!(await isAdmin(request, env))) {
     return json({ error: "ابتدا وارد پنل مدیریت شوید." }, 401);
+  }
+
+  if (path === "/api/builder/draft" && method === "GET") {
+    const raw = await readBuilderSetting(env, BUILDER_DRAFT_KEY);
+    return json({ project: raw ? safeJson(raw, null) : null });
+  }
+
+  if (path === "/api/builder/draft" && method === "PUT") {
+    const body = await readBody(request);
+    const project = normalizeBuilderProject(body.project);
+    if (!project) return json({ error: "ساختار پروژه معتبر نیست یا تعداد اجزا بیش از حد مجاز است." }, 400);
+    const serialized = JSON.stringify(project);
+    if (enc.encode(serialized).byteLength > 1800000) {
+      return json({ error: "حجم پروژه بیش از ۱٫۸ مگابایت است؛ تصاویر را کوچک‌تر کنید." }, 413);
+    }
+    await writeBuilderSetting(env, BUILDER_DRAFT_KEY, serialized);
+    return json({ ok: true, elements: project.elements.length });
+  }
+
+  if (path === "/api/builder/publish" && method === "POST") {
+    const draft = await readBuilderSetting(env, BUILDER_DRAFT_KEY);
+    if (!draft) return json({ error: "ابتدا پیش‌نویس را ذخیره کنید." }, 409);
+    const project = normalizeBuilderProject(safeJson(draft, null));
+    if (!project) return json({ error: "پیش‌نویس ذخیره‌شده معتبر نیست." }, 409);
+    const publishedAt = now();
+    await writeBuilderSetting(env, BUILDER_PUBLISHED_KEY, JSON.stringify(project));
+    await writeBuilderSetting(env, BUILDER_PUBLISHED_AT_KEY, publishedAt);
+    return json({ ok: true, published_at: publishedAt });
+  }
+
+  if (path === "/api/builder/unpublish" && method === "POST") {
+    await env.DB.prepare("DELETE FROM settings WHERE setting_key = ?")
+      .bind(BUILDER_PUBLISHED_KEY).run();
+    await env.DB.prepare("DELETE FROM settings WHERE setting_key = ?")
+      .bind(BUILDER_PUBLISHED_AT_KEY).run();
+    return json({ ok: true });
   }
 
   if (path === "/api/admin" && method === "GET") {
