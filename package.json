@@ -8,7 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute arvin-electronic-db --remote --file=./schema.sql",
-    "test": "node --test"
+    "test": "node --test tests/worker.test.mjs",
+"test:migrations": "python tests/test_migrations.py"
   },
   "devDependencies": {
     "wrangler": "^4.50.0"
