@@ -15,19 +15,12 @@ database_id = "5af34818-68d2-4fab-ba0b-3058515c9fc0"
 [vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
 
-[env.preview]
-name = "arvin-electronic-redesign-preview"
-workers_dev = true
+[previews]
 
-[env.preview.assets]
-directory = "./public"
-binding = "ASSETS"
-run_worker_first = ["/api/*", "/media/*"]
-
-[[env.preview.d1_databases]]
+[[previews.d1_databases]]
 binding = "DB"
 database_name = "arvin-preview-db-2026-12"
 database_id = "36c913ce-9d69-432f-8e1d-25033660b8f9"
 
-[env.preview.vars]
+[previews.vars]
 SITE_NAME = "گروه فنی مهندسی آروین الکترونیک"
