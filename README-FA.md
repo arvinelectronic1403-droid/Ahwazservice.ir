@@ -15,37 +15,18 @@ npm run dev
 
 پنل مدیریت محلی در `/admin.html` در دسترس است. برای راه‌اندازی مدیر محلی، متغیر `SETUP_SECRET` را در پیکربندی محلی Wrangler تنظیم کنید. از رمز مدیر واقعی در محیط محلی یا مخزن استفاده نکنید.
 
-## پیش‌نمایش ایزوله (بدون انتشار روی سایت اصلی)
+## پیش‌نمایش ایزوله با Worker Previews
 
-پیکربندی `preview` از Worker و D1 جداگانه استفاده می‌کند. پیش از Deploy، مخزن را روی شاخه‌ی تأییدشده نگه دارید و مراحل زیر را انجام دهید:
+این مخزن از مدل Worker Previews استفاده می‌کند. تنظیمات D1 محیط Production در بخش اصلی `wrangler.toml` و D1 آزمایشی در بخش `[previews]` جدا شده‌اند. این دو شناسه را با هم جابه‌جا نکنید.
 
-1. در Cloudflare یک D1 آزمایشی بسازید:
+- Production branch در Cloudflare باید `main` باقی بماند.
+- در بخش Builds داشبورد، Preview command برای شاخه‌های غیر Production باید `npx wrangler preview` باشد.
+- Preview به D1 آزمایشی `arvin-preview-db-2026-12` متصل است؛ هرگز از D1 اصلی برای تست استفاده نکنید.
+- برای Build شاخه Preview از Push همان شاخه و سازوکار Workers Builds استفاده کنید. فرمان `npx wrangler deploy` را برای شاخه Preview اجرا نکنید.
+- پیش از آزمایش APIها، D1 آزمایشی تازه باید با `schema.sql` و سپس `migrations/0002_store.sql` مقداردهی شود. روی دیتابیس تازه، `migrations/0003_worker_schema_alignment.sql` را اجرا نکنید.
+- هیچ دستور Migration یا Deploy را روی Production بدون پشتیبان D1 و تأیید جداگانه مالک اجرا نکنید.
 
-   ```bash
-   npx wrangler d1 create arvin-electronic-preview-db
-   ```
-
-2. مقدار `database_id` مربوط به D1 آزمایشی را فقط در بخش `[env.preview.d1_databases]` فایل `wrangler.toml` قرار دهید. مقدار بخش اصلی را تغییر ندهید؛ آن بخش به محیط موجود متصل است.
-3. اسکیمای پایه و جداول فروشگاه را روی D1 آزمایشی بسازید:
-
-   ```bash
-   npx wrangler d1 execute arvin-electronic-preview-db --remote --env preview --file=./schema.sql
-   npx wrangler d1 execute arvin-electronic-preview-db --remote --env preview --file=./migrations/0002_store.sql
-   ```
-
-4. رمز یک‌بارمصرف راه‌اندازی مدیر را برای محیط پیش‌نمایش ثبت کنید:
-
-   ```bash
-   npx wrangler secret put SETUP_SECRET --env preview
-   ```
-
-5. پس از بررسی محلی و تأیید مالک برای انتشار محیط آزمایشی:
-
-   ```bash
-   npx wrangler deploy --env preview
-   ```
-
-این دستور فقط Worker پیش‌نمایش را منتشر می‌کند. تا پیش از تأیید مالک، `npx wrangler deploy` بدون `--env preview` را اجرا نکنید.
+تغییر مدل Preview در داشبورد Cloudflare یک‌باره است. این تغییر را فقط از داشبورد حساب مالک و با آگاهی از پیام Cloudflare انجام دهید.
 
 ## ارتقای D1 قدیمی
 
