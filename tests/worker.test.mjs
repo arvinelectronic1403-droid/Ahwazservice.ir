@@ -23,6 +23,10 @@ class TestD1 {
       this.settings.set(values[0], values[1]);
       return { meta: { changes: 1 } };
     }
+    if (query.includes("DELETE FROM settings WHERE setting_key = ?")) {
+      const existed = this.settings.delete(values[0]);
+      return { meta: { changes: existed ? 1 : 0 } };
+    }
     return { meta: { changes: 0 } };
   }
 
@@ -165,4 +169,90 @@ test("non-local HTTP requests are redirected to HTTPS", async () => {
   const response = await worker.fetch(new Request("http://example.test/admin.html"), {});
   assert.equal(response.status, 308);
   assert.equal(response.headers.get("location"), "https://example.test/admin.html");
+});
+
+async function sessionCookieFor(token) {
+  const hash = [...new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  ))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return { hash, cookie: `arvin_session=${token}` };
+}
+
+const sampleBuilderProject = {
+  name: "صفحه آزمایشی",
+  width: 1440,
+  height: 1000,
+  background: "#04112a",
+  elements: [{
+    id: "sample-heading", name: "تیتر", type: "heading", x: 10, y: 20,
+    w: 500, h: 80, text: "آروین الکترونیک", color: "#ffffff",
+    bg: "transparent", fontSize: 42, fontFamily: "Tahoma, Arial, sans-serif",
+    weight: "700", align: "right", radius: 0, border: "transparent",
+    borderWidth: 0, opacity: 1, shadow: false, src: "", fit: "cover",
+    locked: false, hidden: false, z: 1, shape: "rect",
+  }],
+};
+
+test("builder draft endpoints require an authenticated admin session", async () => {
+  const env = { DB: new TestD1() };
+  const response = await worker.fetch(request("/api/builder/draft"), env);
+  assert.equal(response.status, 401);
+});
+
+test("builder draft can be saved and loaded by an authenticated admin", async () => {
+  const env = { DB: new TestD1() };
+  const auth = await sessionCookieFor("builder-test-session");
+  env.DB.sessions.set(auth.hash, { expires_at: Date.now() + 60_000 });
+
+  const save = await worker.fetch(request("/api/builder/draft", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: auth.cookie },
+    body: JSON.stringify({ project: sampleBuilderProject }),
+  }), env);
+  assert.equal(save.status, 200);
+  assert.equal((await save.json()).ok, true);
+
+  const load = await worker.fetch(request("/api/builder/draft", {
+    headers: { Cookie: auth.cookie },
+  }), env);
+  assert.equal(load.status, 200);
+  const data = await load.json();
+  assert.equal(data.project.name, "صفحه آزمایشی");
+  assert.equal(data.project.elements.length, 1);
+});
+
+test("builder publish is public-readable and can be unpublished by admin", async () => {
+  const env = { DB: new TestD1() };
+  const auth = await sessionCookieFor("builder-publish-session");
+  env.DB.sessions.set(auth.hash, { expires_at: Date.now() + 60_000 });
+
+  const save = await worker.fetch(request("/api/builder/draft", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: auth.cookie },
+    body: JSON.stringify({ project: sampleBuilderProject }),
+  }), env);
+  assert.equal(save.status, 200);
+
+  const publish = await worker.fetch(request("/api/builder/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: auth.cookie },
+    body: "{}",
+  }), env);
+  assert.equal(publish.status, 200);
+
+  const read = await worker.fetch(request("/api/builder/published"), env);
+  assert.equal(read.status, 200);
+  assert.equal((await read.json()).project.name, "صفحه آزمایشی");
+
+  const unpublish = await worker.fetch(request("/api/builder/unpublish", {
+    method: "POST",
+    headers: { Cookie: auth.cookie },
+    body: "{}",
+  }), env);
+  assert.equal(unpublish.status, 200);
+
+  const after = await worker.fetch(request("/api/builder/published"), env);
+  assert.equal(after.status, 200);
+  assert.equal((await after.json()).project, null);
 });
