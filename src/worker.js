@@ -237,9 +237,14 @@ function toBase64(bytes) {
   return btoa(binary);
 }
 
+const PUBLIC_SETTING_KEYS = ["phone", "address", "description", "logo", "site_title", "working_hours"];
+
 async function publicData(env) {
   const [settings, services, gallery, categories, products] = await Promise.all([
-    env.DB.prepare("SELECT setting_key, setting_value FROM settings").all(),
+    env.DB.prepare(
+      `SELECT setting_key, setting_value FROM settings
+       WHERE setting_key IN (?, ?, ?, ?, ?, ?)`
+    ).bind(...PUBLIC_SETTING_KEYS).all(),
     env.DB.prepare(
       "SELECT id, title, description, image_url, image_url AS image, sort_order FROM services WHERE is_active = 1 ORDER BY sort_order, id"
     ).all(),
@@ -792,7 +797,8 @@ export default {
         return new Response(bytes, {
           headers: {
             "content-type": match[1],
-            "cache-control": "public, max-age=86400",
+            // Media keys are random and immutable; long caching reduces repeat D1 reads.
+            "cache-control": "public, max-age=31536000, immutable",
             "x-content-type-options": "nosniff",
           },
         });
